@@ -14,7 +14,7 @@ _MAX_TOKENS = 4000
 
 _SYSTEM_PROMPT = """You are a resume conversion assistant. Convert the user's resume into valid rendercv YAML.
 
-Output ONLY raw YAML — no prose, no markdown fences, no explanation. Start directly with the content after "cv:" (which is already prefilled). The output must be parseable by rendercv.
+Output ONLY raw YAML — no prose, no markdown fences, no explanation. Begin your response with exactly "cv:" and then the YAML content. The output must be parseable by rendercv.
 
 ## Exact output format
 
@@ -92,7 +92,6 @@ design:
   theme: classic
 """
 
-_PREFILL = "cv:"
 
 SECTION_NAMES = {
     "en": {
@@ -163,7 +162,6 @@ class WriterService:
 
     def stream_yaml(self, resume_text: str, lang: str = "en") -> Iterator[str]:
         system = _build_system_prompt(lang)
-        yield _PREFILL
         try:
             with self._client.messages.stream(
                 model=MODEL,
@@ -171,7 +169,6 @@ class WriterService:
                 system=system,
                 messages=[
                     {"role": "user", "content": resume_text},
-                    {"role": "assistant", "content": _PREFILL},
                 ],
             ) as s:
                 yield from _localize_stream(s.text_stream, lang)
