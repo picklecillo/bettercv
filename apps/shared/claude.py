@@ -2,7 +2,7 @@ import anthropic
 from django.conf import settings
 
 
-MODEL = "claude-opus-4-5-20251101)"
+MODEL = "claude-sonnet-4-6"
 
 
 class ClaudeServiceError(Exception):
