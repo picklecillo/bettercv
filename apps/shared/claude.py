@@ -1,5 +1,9 @@
+import logging
+
 import anthropic
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 
 MODEL = "claude-sonnet-4-6"
@@ -24,6 +28,13 @@ _ERROR_MESSAGES: dict[str, tuple[str, int]] = {
 
 
 def translate_api_error(e: anthropic.APIStatusError) -> ClaudeServiceError:
+    logger.error(
+        "Anthropic API error: status=%s body=%r headers=%r",
+        e.status_code,
+        e.body,
+        dict(e.response.headers) if e.response is not None else None,
+        exc_info=True,
+    )
     if "credit balance is too low" in str(e):
         return ClaudeServiceError(
             "Your AI API credit balance is too low. "
