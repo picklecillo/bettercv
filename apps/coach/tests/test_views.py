@@ -2,15 +2,16 @@ import dataclasses
 import re
 from unittest.mock import patch
 
+from django.conf import settings
 from django.test import Client, TestCase
 
 import apps.coach.views as coach_views
-from apps.accounts.credits import credit_balance, grant_credits
-from apps.accounts.models import UserProfile
 from apps.coach.coach_service import CoachParseError
 from apps.coach.tests.fakes import FAKE_EXPERIENCES, FakeCoachService
 from apps.shared import session as sess
-from apps.shared.test_utils import AuthenticatedMixin, ZeroCreditsMixin
+from apps.usage.limits import SITE_KEY
+from apps.usage.models import DailyUsage
+from apps.usage.testing import SiteLimitReachedMixin, site_runs_today
 
 
 def _seed_coach_session(client):
@@ -75,7 +76,7 @@ class CoachChatTests(TestCase):
         self.assertIn("result-error", response.content.decode())
 
 
-class CoachStreamTests(AuthenticatedMixin, TestCase):
+class CoachStreamTests(TestCase):
 
     def _consume(self, response):
         return b"".join(response.streaming_content).decode()
@@ -219,7 +220,7 @@ class CoachConversationTests(TestCase):
         self.assertEqual(response.status_code, 400)
 
 
-class ExperienceSwitchingTests(AuthenticatedMixin, TestCase):
+class ExperienceSwitchingTests(TestCase):
 
     def _consume(self, response):
         return b"".join(response.streaming_content).decode()
@@ -254,7 +255,7 @@ class ExperienceSwitchingTests(AuthenticatedMixin, TestCase):
         self.assertIn("1", self.client.session["coach"]["conversations"])
 
 
-class CoachIndexTests(AuthenticatedMixin, TestCase):
+class CoachIndexTests(TestCase):
 
     def test_get_returns_200(self):
         response = self.client.get("/coach/")
@@ -342,7 +343,7 @@ class CoachIndexTests(AuthenticatedMixin, TestCase):
         self.assertEqual(response["HX-Redirect"], "/coach/")
 
 
-class CoachParseTests(AuthenticatedMixin, TestCase):
+class CoachParseTests(TestCase):
 
     def _post_text(self, fake, cv_text="My CV text"):
         with patch("apps.coach.views.get_coach_service", return_value=fake):
@@ -559,19 +560,19 @@ class CoachWorkspaceTests(TestCase):
         self.assertNotContains(response, "resume has changed")
 
 
-class CoachCreditDeclarationTests(TestCase):
+class CoachCostDeclarationTests(TestCase):
 
-    def test_declared_parse_cost_is_one_credit(self):
+    def test_declared_parse_cost_is_one_run(self):
         self.assertEqual(coach_views.PARSE_COST.amount, 1)
 
-    def test_declared_stream_cost_is_one_credit(self):
+    def test_declared_stream_cost_is_one_run(self):
         self.assertEqual(coach_views.STREAM_COST.amount, 1)
 
-    def test_declared_total_session_cost_is_two_credits(self):
+    def test_declared_total_session_cost_is_two_runs(self):
         self.assertEqual(coach_views.PARSE_COST.amount + coach_views.STREAM_COST.amount, 2)
 
 
-class CoachCreditSuccessTests(AuthenticatedMixin, TestCase):
+class CoachUsageCountTests(TestCase):
 
     def _consume(self, response):
         return b"".join(response.streaming_content).decode()
@@ -583,59 +584,53 @@ class CoachCreditSuccessTests(AuthenticatedMixin, TestCase):
             r = self.client.post("/coach/chat/", {"exp_index": "0"})
         return re.search(r'/coach/stream/\?key=([\w-]+)', r.content.decode()).group(1)
 
-    def test_parse_deducts_one_credit(self):
-        grant_credits(self.user, 5, 'test')
-        before = credit_balance(self.user)
+    def test_parse_counts_one_run(self):
+        before = site_runs_today()
         with patch("apps.coach.views.get_coach_service", return_value=FakeCoachService()):
             self.client.post("/coach/parse/", {"cv_text": "My CV"})
-        self.assertEqual(before - credit_balance(self.user), coach_views.PARSE_COST.amount)
+        self.assertEqual(site_runs_today() - before, coach_views.PARSE_COST.amount)
 
-    def test_stream_deducts_one_credit(self):
-        grant_credits(self.user, 5, 'test')
+    def test_stream_counts_one_run(self):
         nonce = self._setup_stream_nonce()
-        before = credit_balance(self.user)
+        before = site_runs_today()
         with patch("apps.coach.views.get_coach_service", return_value=FakeCoachService()):
             self._consume(self.client.get(f"/coach/stream/?key={nonce}"))
-        self.assertEqual(before - credit_balance(self.user), coach_views.STREAM_COST.amount)
+        self.assertEqual(site_runs_today() - before, coach_views.STREAM_COST.amount)
 
-    def test_full_session_costs_two_credits(self):
-        grant_credits(self.user, 5, 'test')
-        before = credit_balance(self.user)
+    def test_full_session_costs_two_runs(self):
+        before = site_runs_today()
         with patch("apps.coach.views.get_coach_service", return_value=FakeCoachService()):
             self.client.post("/coach/parse/", {"cv_text": "My CV"})
-        after_parse = credit_balance(self.user)
         nonce = self._setup_stream_nonce()
         with patch("apps.coach.views.get_coach_service", return_value=FakeCoachService()):
             self._consume(self.client.get(f"/coach/stream/?key={nonce}"))
-        after_stream = credit_balance(self.user)
-        total = before - after_stream
+        after_stream = site_runs_today()
+        total = after_stream - before
         self.assertEqual(total, coach_views.PARSE_COST.amount + coach_views.STREAM_COST.amount)
 
 
-class CoachParsZeroCreditsTests(ZeroCreditsMixin, TestCase):
+class CoachParseSiteLimitReachedTests(SiteLimitReachedMixin, TestCase):
 
-    def test_zero_credits_parse_returns_402(self):
+    def test_limit_reached_parse_returns_429(self):
         with patch("apps.coach.views.get_coach_service", return_value=FakeCoachService()):
             response = self.client.post("/coach/parse/", {"cv_text": "My CV"})
-        self.assertEqual(response.status_code, 402)
-        self.assertIn(b"credits-error", response.content)
+        self.assertEqual(response.status_code, 429)
+        self.assertIn(b"usage-limit-error", response.content)
 
-    def test_zero_credits_parse_does_not_call_service(self):
+    def test_limit_reached_parse_does_not_call_service(self):
         with patch("apps.coach.views.get_coach_service") as mock_svc:
             self.client.post("/coach/parse/", {"cv_text": "My CV"})
         mock_svc.return_value.parse_cv.assert_not_called()
 
-    def test_one_credit_insufficient_after_parse(self):
-        """User with exactly 1 credit can parse but not stream the first turn."""
-        profile = UserProfile.objects.get(user=self.user)
-        profile.credits = 1
-        profile.save(update_fields=['credits'])
+    def test_one_run_left_allows_parse_but_not_first_turn(self):
+        """With one run left today, parsing succeeds but the first chat turn is blocked."""
+        DailyUsage.objects.filter(key=SITE_KEY).update(count=settings.USAGE_DAILY_SITE_LIMIT - 1)
 
         fake = FakeCoachService()
         with patch("apps.coach.views.get_coach_service", return_value=fake):
             parse_resp = self.client.post("/coach/parse/", {"cv_text": "My CV"})
         self.assertEqual(parse_resp.status_code, 200)
-        self.assertEqual(credit_balance(self.user), 0)
+        self.assertEqual(site_runs_today(), settings.USAGE_DAILY_SITE_LIMIT)
 
         _seed_coach_session(self.client)
         with patch("apps.coach.views.get_coach_service", return_value=fake):
@@ -644,15 +639,15 @@ class CoachParsZeroCreditsTests(ZeroCreditsMixin, TestCase):
 
         with patch("apps.coach.views.get_coach_service", return_value=fake):
             content = b"".join(self.client.get(f"/coach/stream/?key={nonce}").streaming_content).decode()
-        self.assertIn("credits-error", content)
+        self.assertIn("usage-limit-error", content)
 
 
-class CoachStreamZeroCreditsTests(ZeroCreditsMixin, TestCase):
+class CoachStreamSiteLimitReachedTests(SiteLimitReachedMixin, TestCase):
 
     def _consume(self, response):
         return b"".join(response.streaming_content).decode()
 
-    def test_zero_credits_stream_returns_sse_error(self):
+    def test_limit_reached_stream_returns_sse_error(self):
         _seed_coach_session(self.client)
         fake = FakeCoachService()
         with patch("apps.coach.views.get_coach_service", return_value=fake):
@@ -660,5 +655,5 @@ class CoachStreamZeroCreditsTests(ZeroCreditsMixin, TestCase):
         nonce = re.search(r'/coach/stream/\?key=([\w-]+)', r.content.decode()).group(1)
         with patch("apps.coach.views.get_coach_service", return_value=fake):
             content = self._consume(self.client.get(f"/coach/stream/?key={nonce}"))
-        self.assertIn("credits-error", content)
+        self.assertIn("usage-limit-error", content)
         self.assertIn("event: done", content)

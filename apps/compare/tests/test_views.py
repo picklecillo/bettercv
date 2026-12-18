@@ -5,11 +5,10 @@ from unittest.mock import patch
 from django.test import TestCase
 
 import apps.compare.views as compare_views
-from apps.accounts.credits import credit_balance, grant_credits
 from apps.compare.compare_service import CompareMetadataError
 from apps.compare.tests.fakes import FAKE_METADATA, FakeCompareService
 from apps.shared import session as sess
-from apps.shared.test_utils import AuthenticatedMixin, ZeroCreditsMixin
+from apps.usage.testing import SiteLimitReachedMixin, site_runs_today
 
 
 def _seed_compare_session(client, resume_text="My full resume."):
@@ -158,7 +157,7 @@ class AddJdTests(TestCase):
         self.assertIn("result-error", response.content.decode())
 
 
-class CompareStreamTests(AuthenticatedMixin, TestCase):
+class CompareStreamTests(TestCase):
 
     def _consume(self, response):
         return b"".join(response.streaming_content).decode()
@@ -270,7 +269,7 @@ class RemoveJdTests(TestCase):
         self.assertEqual(response.status_code, 400)
 
 
-class CompareIndexTests(AuthenticatedMixin, TestCase):
+class CompareIndexTests(TestCase):
 
     def test_get_returns_200(self):
         response = self.client.get("/compare/")
@@ -374,16 +373,16 @@ class ReanalyzeTests(TestCase):
         self.assertEqual(response.status_code, 400)
 
 
-class StreamCreditDeclarationTests(TestCase):
+class StreamCostDeclarationTests(TestCase):
 
-    def test_declared_stream_cost_is_one_credit(self):
+    def test_declared_stream_cost_is_one_run(self):
         self.assertEqual(compare_views.STREAM_COST.amount, 1)
 
     def test_declared_description(self):
         self.assertEqual(compare_views.STREAM_COST.description, 'JD comparison')
 
 
-class StreamCreditSuccessTests(AuthenticatedMixin, TestCase):
+class StreamUsageCountTests(TestCase):
 
     def _consume(self, response):
         return b"".join(response.streaming_content).decode()
@@ -395,17 +394,16 @@ class StreamCreditSuccessTests(AuthenticatedMixin, TestCase):
         nonce = re.search(r'/compare/stream/\?key=([\w-]+)', r.content.decode()).group(1)
         return nonce
 
-    def test_successful_stream_deducts_one_credit(self):
+    def test_successful_stream_counts_one_run(self):
         fake = FakeCompareService()
-        grant_credits(self.user, 5, 'test')
-        before = credit_balance(self.user)
+        before = site_runs_today()
         nonce = self._setup_stream(fake)
         with patch("apps.compare.views.get_compare_service", return_value=fake):
             self._consume(self.client.get(f"/compare/stream/?key={nonce}"))
-        self.assertEqual(before - credit_balance(self.user), compare_views.STREAM_COST.amount)
+        self.assertEqual(site_runs_today() - before, compare_views.STREAM_COST.amount)
 
 
-class StreamZeroCreditsTests(ZeroCreditsMixin, TestCase):
+class StreamSiteLimitReachedTests(SiteLimitReachedMixin, TestCase):
 
     def _consume(self, response):
         return b"".join(response.streaming_content).decode()
@@ -417,15 +415,15 @@ class StreamZeroCreditsTests(ZeroCreditsMixin, TestCase):
         nonce = re.search(r'/compare/stream/\?key=([\w-]+)', r.content.decode()).group(1)
         return nonce
 
-    def test_zero_credits_returns_sse_error(self):
+    def test_limit_reached_returns_sse_error(self):
         fake = FakeCompareService()
         nonce = self._setup_stream(fake)
         with patch("apps.compare.views.get_compare_service", return_value=fake):
             content = self._consume(self.client.get(f"/compare/stream/?key={nonce}"))
-        self.assertIn("credits-error", content)
+        self.assertIn("usage-limit-error", content)
         self.assertIn("event: done", content)
 
-    def test_zero_credits_does_not_call_compare_service_stream(self):
+    def test_limit_reached_does_not_call_compare_service_stream(self):
         fake = FakeCompareService()
         nonce = self._setup_stream(fake)
         with patch("apps.compare.views.get_compare_service") as mock_svc:
@@ -558,7 +556,7 @@ class ApplyStartTests(TestCase):
         self.assertNotIn("Old cached text", content)
 
 
-class ApplyStreamTests(AuthenticatedMixin, TestCase):
+class ApplyStreamTests(TestCase):
 
     def _consume(self, response):
         return b"".join(response.streaming_content).decode()
@@ -616,16 +614,16 @@ class ApplyStreamTests(AuthenticatedMixin, TestCase):
         self.assertEqual(response.status_code, 400)
 
 
-class ApplyStreamZeroCreditsTests(ZeroCreditsMixin, TestCase):
+class ApplyStreamSiteLimitReachedTests(SiteLimitReachedMixin, TestCase):
 
     def _consume(self, response):
         return b"".join(response.streaming_content).decode()
 
-    def test_zero_credits_returns_sse_error(self):
+    def test_limit_reached_returns_sse_error(self):
         _seed_with_analyzed_jd(self.client)
         r = self.client.post("/compare/apply-start/", {"jd_id": "jd-abc", "mode": "cover_letter"})
         nonce = re.search(r'/compare/apply-stream/\?key=([\w-]+)', r.content.decode()).group(1)
         with patch("apps.compare.views.get_compare_service", return_value=FakeCompareService()):
             content = self._consume(self.client.get(f"/compare/apply-stream/?key={nonce}"))
-        self.assertIn("credits-error", content)
+        self.assertIn("usage-limit-error", content)
         self.assertIn("event: done", content)

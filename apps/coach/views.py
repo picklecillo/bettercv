@@ -7,25 +7,23 @@ from django.shortcuts import render
 from django.utils.html import escape
 from django.views.decorators.http import require_POST, require_GET
 
-from apps.accounts.credits import CreditCost
 from apps.shared.i18n import get as ui
 from apps.shared.pdf import PdfExtractionError, extract_text_from_pdf
 from apps.shared import session as sess
-from apps.shared.decorators import htmx_login_required
-from apps.shared.sse import SSEEvent, SseStream, no_credits_response
+from apps.shared.sse import SSEEvent, SseStream, limit_reached_response
+from apps.usage.limits import UsageCost
 
 from .coach_service import CoachParseError, WorkExperience, get_coach_service
 from .yaml_utils import ExperienceNotFoundError, apply_experience_rewrite
 
-PARSE_COST  = CreditCost(amount=1, description='Resume coaching — parse CV')
-STREAM_COST = CreditCost(amount=1, description='Resume coaching — chat turn')
+PARSE_COST  = UsageCost(amount=1, description='Resume coaching — parse CV')
+STREAM_COST = UsageCost(amount=1, description='Resume coaching — chat turn')
 
 
-def _no_credits_html():
+def _limit_html(message: str) -> HttpResponse:
     return HttpResponse(
-        '<div class="result-error credits-error">No credits remaining. '
-        '<a href="/accounts/buy/">Buy credits</a> to continue.</div>',
-        status=402,
+        f'<div class="result-error usage-limit-error">{escape(message)}</div>',
+        status=429,
         content_type='text/html',
     )
 
@@ -74,7 +72,6 @@ def _build_experiences_with_history(experiences: list[WorkExperience], conversat
     return result
 
 
-@htmx_login_required
 def index(request):
     shared_store = sess.shared(request.session)
     coach_store = sess.coach(request.session)
@@ -126,7 +123,6 @@ def workspace(request):
     })
 
 
-@htmx_login_required
 @require_POST
 def parse(request):
     if request.FILES.get("resume_pdf"):
@@ -139,7 +135,7 @@ def parse(request):
         if not cv_text:
             return _error("Please provide your CV (text or PDF).")
 
-    if resp := PARSE_COST.guard(request.user, _no_credits_html):
+    if resp := PARSE_COST.guard(request, _limit_html):
         return resp
 
     try:
@@ -219,14 +215,13 @@ def chat(request):
     return HttpResponse(sse_container, content_type="text/html")
 
 
-@htmx_login_required
 def stream(request):
     key = request.GET.get("key", "")
     nonce_data = sess.nonce(request.session).pop(key)
     if not nonce_data:
         return HttpResponse("Session expired. Please try again.", status=400)
 
-    if resp := STREAM_COST.guard(request.user, no_credits_response):
+    if resp := STREAM_COST.guard(request, limit_reached_response):
         return resp
 
     coach_store = sess.coach(request.session)

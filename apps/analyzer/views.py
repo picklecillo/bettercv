@@ -3,16 +3,15 @@ from django.shortcuts import render
 from django.utils.html import escape
 from django.views.decorators.http import require_POST
 
-from apps.accounts.credits import CreditCost
 from apps.shared.i18n import get as ui
 from apps.shared.pdf import PdfExtractionError, extract_text_from_pdf
 from apps.shared import session as sess
-from apps.shared.decorators import htmx_login_required
-from apps.shared.sse import SseStream, no_credits_response
+from apps.shared.sse import SseStream, limit_reached_response
+from apps.usage.limits import UsageCost
 
 from .claude import ClaudeServiceError, get_service
 
-STREAM_COST = CreditCost(amount=1, description='ATS analysis')
+STREAM_COST = UsageCost(amount=1, description='ATS analysis')
 
 
 def _error(message: str, status: int = 400) -> HttpResponse:
@@ -23,7 +22,6 @@ def _error(message: str, status: int = 400) -> HttpResponse:
     )
 
 
-@htmx_login_required
 def index(request):
     return render(request, 'analyzer/index.html', {
         **sess.shared(request.session).panel_context(),
@@ -68,14 +66,13 @@ def analyze(request):
     )
 
 
-@htmx_login_required
 def stream(request):
     key = request.GET.get("key", "")
     data = sess.nonce(request.session).pop(key)
     if not data:
         return HttpResponse("Session expired. Please submit the form again.", status=400)
 
-    if resp := STREAM_COST.guard(request.user, no_credits_response):
+    if resp := STREAM_COST.guard(request, limit_reached_response):
         return resp
 
     lang = request.session.get("lang", "en")

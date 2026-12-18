@@ -43,11 +43,11 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
-    'apps.accounts',
     'apps.analyzer',
     'apps.coach',
     'apps.compare',
     'apps.home',
+    'apps.usage',
     'apps.writer',
 ]
 
@@ -157,49 +157,8 @@ MEDIA_ROOT = env("MEDIA_ROOT", default=BASE_DIR / "media")
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# ── Authentication ───────────────────────────────────────────────────────────
+# ── Usage limits ─────────────────────────────────────────────────────────────
+# Daily caps on Claude-backed tool runs. 0 turns a limit off. See apps/usage/limits.py.
 
-AUTHENTICATION_BACKENDS = [
-    'apps.accounts.backends.EmailBackend',
-    'sesame.backends.ModelBackend',
-    'django.contrib.auth.backends.ModelBackend',  # keeps /admin/ login working
-]
-
-LOGIN_URL = '/accounts/login/'
-LOGIN_REDIRECT_URL = '/home/'
-LOGOUT_REDIRECT_URL = '/'
-
-SESAME_MAX_AGE = 900  # 15-minute magic links
-SESAME_ONE_TIME = True  # Invalidate token after first use
-
-# ── Lemon Squeezy ────────────────────────────────────────────────────────────
-
-LEMON_SQUEEZY_WEBHOOK_SECRET = env('LEMON_SQUEEZY_WEBHOOK_SECRET', default='change-me')
-
-CREDIT_PACKAGES = [
-    {
-        'id': 'starter',
-        'label': 'Starter',
-        'credits': 20,
-        'price_usd': 5,
-        'variant_id': env('LS_VARIANT_STARTER', default=''),
-        'product_id': env('LS_PRODUCT_STARTER', default=''),
-    },
-    {
-        'id': 'standard',
-        'label': 'Standard',
-        'credits': 50,
-        'price_usd': 10,
-        'variant_id': env('LS_VARIANT_STANDARD', default=''),
-        'product_id': env('LS_PRODUCT_STANDARD', default=''),
-    },
-    {
-        'id': 'pro',
-        'label': 'Pro',
-        'credits': 120,
-        'price_usd': 20,
-        'variant_id': env('LS_VARIANT_PRO', default=''),
-        'product_id': env('LS_PRODUCT_PRO', default=''),
-    },
-]
-
+USAGE_DAILY_SITE_LIMIT = env.int("USAGE_DAILY_SITE_LIMIT", default=40)
+USAGE_DAILY_SESSION_LIMIT = env.int("USAGE_DAILY_SESSION_LIMIT", default=5)

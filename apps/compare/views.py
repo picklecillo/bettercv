@@ -7,17 +7,16 @@ from django.shortcuts import render
 from django.utils.html import escape
 from django.views.decorators.http import require_POST
 
-from apps.accounts.credits import CreditCost
 from apps.shared.i18n import get as ui
 from apps.shared.pdf import PdfExtractionError, extract_text_from_pdf
 from apps.shared import session as sess
-from apps.shared.decorators import htmx_login_required
-from apps.shared.sse import SSEEvent, SseStream, no_credits_response
+from apps.shared.sse import SSEEvent, SseStream, limit_reached_response
+from apps.usage.limits import UsageCost
 
 from .compare_service import CompareMetadataError, get_compare_service
 
-STREAM_COST = CreditCost(amount=1, description='JD comparison')
-APPLY_COST = CreditCost(amount=1, description='JD comparison — application help')
+STREAM_COST = UsageCost(amount=1, description='JD comparison')
+APPLY_COST = UsageCost(amount=1, description='JD comparison — application help')
 
 
 def _error(message: str, status: int = 400) -> HttpResponse:
@@ -44,7 +43,6 @@ def _build_jds_for_restore(compare_store) -> list[dict]:
     return result
 
 
-@htmx_login_required
 def index(request):
     shared_store = sess.shared(request.session)
     compare_store = sess.compare(request.session)
@@ -211,14 +209,13 @@ def remove_jd(request):
     return HttpResponse(card_oob, content_type="text/html")
 
 
-@htmx_login_required
 def stream(request):
     key = request.GET.get("key", "")
     nonce_data = sess.nonce(request.session).pop(key)
     if not nonce_data:
         return HttpResponse("Session expired. Please try again.", status=400)
 
-    if resp := STREAM_COST.guard(request.user, no_credits_response):
+    if resp := STREAM_COST.guard(request, limit_reached_response):
         return resp
 
     compare_store = sess.compare(request.session)
@@ -448,14 +445,13 @@ def apply_start(request):
     return HttpResponse(html, content_type="text/html")
 
 
-@htmx_login_required
 def apply_stream(request):
     key = request.GET.get("key", "")
     nonce_data = sess.nonce(request.session).pop(key)
     if not nonce_data:
         return HttpResponse("Session expired. Please try again.", status=400)
 
-    if resp := APPLY_COST.guard(request.user, no_credits_response):
+    if resp := APPLY_COST.guard(request, limit_reached_response):
         return resp
 
     compare_store = sess.compare(request.session)

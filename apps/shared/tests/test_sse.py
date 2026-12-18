@@ -1,7 +1,7 @@
 """Tests for apps.shared.sse — the SSE streaming abstraction."""
 from django.test import TestCase
 
-from apps.shared.sse import SSEEvent, SseStream, _default_finalizer, _encode, make_sse_response, no_credits_response
+from apps.shared.sse import SSEEvent, SseStream, _default_finalizer, _encode, limit_reached_response, make_sse_response
 
 
 def _collect(stream: SseStream) -> list[str]:
@@ -213,20 +213,26 @@ class DefaultFinalizerTests(TestCase):
         self.assertIn("<strong>hello</strong>", render_events[0].data)
 
 
-class NoCreditsResponseTests(TestCase):
+class LimitReachedResponseTests(TestCase):
     def test_emits_error_chunk_then_done(self):
-        response = no_credits_response()
+        response = limit_reached_response("Come back tomorrow.")
         frames = list(response.streaming_content)
         # streaming_content yields bytes
         raw = b"".join(frames).decode()
         self.assertIn("event: chunk", raw)
-        self.assertIn("credits-error", raw)
+        self.assertIn("usage-limit-error", raw)
+        self.assertIn("Come back tomorrow.", raw)
         self.assertIn("event: done", raw)
         # done must be last event
         self.assertGreater(raw.index("event: done"), raw.index("event: chunk"))
 
+    def test_escapes_message(self):
+        raw = b"".join(limit_reached_response("<b>x</b>").streaming_content).decode()
+        self.assertIn("&lt;b&gt;x&lt;/b&gt;", raw)
+        self.assertNotIn("<b>x</b>", raw)
+
     def test_correct_headers(self):
-        response = no_credits_response()
+        response = limit_reached_response("x")
         self.assertEqual(response["Cache-Control"], "no-cache")
         self.assertEqual(response["X-Accel-Buffering"], "no")
         self.assertEqual(response["Content-Type"], "text/event-stream")

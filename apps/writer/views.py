@@ -3,16 +3,15 @@ from django.shortcuts import render
 from django.utils.html import escape
 from django.views.decorators.http import require_GET, require_POST
 
-from apps.accounts.credits import CreditCost
 from apps.shared.pdf import PdfExtractionError, extract_text_from_pdf
 from apps.shared import session as sess
-from apps.shared.decorators import htmx_login_required
-from apps.shared.sse import make_sse_response, no_credits_response
+from apps.shared.sse import make_sse_response, limit_reached_response
+from apps.usage.limits import UsageCost
 
 from .rendercv_builder import RenderCVBuildError, get_builder
 from .writer_service import get_writer_service
 
-STREAM_COST = CreditCost(amount=1, description='Resume Writer — YAML generation')
+STREAM_COST = UsageCost(amount=1, description='Resume Writer — YAML generation')
 
 
 def _error(message: str, status: int = 400) -> HttpResponse:
@@ -23,7 +22,6 @@ def _error(message: str, status: int = 400) -> HttpResponse:
     )
 
 
-@htmx_login_required
 def index(request):
     return render(request, "writer/index.html", {
         **sess.shared(request.session).panel_context(),
@@ -47,7 +45,6 @@ def parse(request):
     return render(request, "writer/_step2.html", {"nonce": nonce_key})
 
 
-@htmx_login_required
 @require_GET
 def stream(request):
     key = request.GET.get("key", "")
@@ -55,7 +52,7 @@ def stream(request):
     if not nonce_data:
         return HttpResponse("Session expired. Please try again.", status=400)
 
-    if resp := STREAM_COST.guard(request.user, no_credits_response):
+    if resp := STREAM_COST.guard(request, limit_reached_response):
         return resp
 
     resume_text = nonce_data["resume_text"]

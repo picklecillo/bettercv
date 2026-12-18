@@ -110,13 +110,10 @@ def make_sse_response(generator) -> StreamingHttpResponse:
     return r
 
 
-def no_credits_response() -> StreamingHttpResponse:
-    """Emit a credits-error chunk + done. Used by all stream views."""
+def limit_reached_response(message: str) -> StreamingHttpResponse:
+    """Emit a usage-limit error chunk + done. Used by all stream views."""
     def _gen():
-        html = (
-            "<div class='result-error credits-error'>No credits remaining. "
-            "<a href='/accounts/buy/'>Buy credits</a> to continue.</div>"
-        )
+        html = f"<div class='result-error usage-limit-error'>{escape(message)}</div>"
         yield _encode(SSEEvent("chunk", html))
         yield _encode(SSEEvent("done", ""))
 
