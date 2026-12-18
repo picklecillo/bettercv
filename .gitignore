@@ -7,3 +7,5 @@ __pycache__
 
 # static files
 static/
+# Local SQLite database
+db.sqlite3

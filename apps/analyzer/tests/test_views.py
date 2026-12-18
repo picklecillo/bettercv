@@ -5,14 +5,13 @@ from unittest.mock import MagicMock, patch
 from django.test import TestCase
 
 import apps.analyzer.views as analyzer_views
-from apps.accounts.credits import credit_balance, grant_credits
 from apps.analyzer.claude import ClaudeServiceError
 from apps.analyzer.tests.fakes import FakeClaudeService
 from apps.shared.pdf import PdfExtractionError
-from apps.shared.test_utils import AuthenticatedMixin, ZeroCreditsMixin
+from apps.usage.testing import SiteLimitReachedMixin, site_runs_today
 
 
-class IndexViewTests(AuthenticatedMixin, TestCase):
+class IndexViewTests(TestCase):
 
     def test_get_returns_200(self):
         response = self.client.get("/analyzer/")
@@ -110,7 +109,7 @@ class AnalyzeViewTests(TestCase):
         self.assertEqual(session_values[0]["resume_text"], "PDF RESUME TEXT")
 
 
-class StreamViewTests(AuthenticatedMixin, TestCase):
+class StreamViewTests(TestCase):
 
     def _setup_session(self, resume_text="my resume", jd_text="some job"):
         key = str(uuid.uuid4())
@@ -194,16 +193,16 @@ class StreamViewTests(AuthenticatedMixin, TestCase):
         self.assertIn("event: done", content)
 
 
-class StreamCreditDeclarationTests(TestCase):
+class StreamCostDeclarationTests(TestCase):
 
-    def test_declared_stream_cost_is_one_credit(self):
+    def test_declared_stream_cost_is_one_run(self):
         self.assertEqual(analyzer_views.STREAM_COST.amount, 1)
 
     def test_declared_description(self):
         self.assertEqual(analyzer_views.STREAM_COST.description, 'ATS analysis')
 
 
-class StreamCreditSuccessTests(AuthenticatedMixin, TestCase):
+class StreamUsageCountTests(TestCase):
 
     def _setup_session(self):
         key = str(uuid.uuid4())
@@ -215,16 +214,15 @@ class StreamCreditSuccessTests(AuthenticatedMixin, TestCase):
     def _consume(self, response):
         return b"".join(response.streaming_content).decode()
 
-    def test_successful_stream_deducts_one_credit(self):
-        grant_credits(self.user, 5, 'test')
-        before = credit_balance(self.user)
+    def test_successful_stream_counts_one_run(self):
+        before = site_runs_today()
         key = self._setup_session()
         with patch("apps.analyzer.views.get_service", return_value=FakeClaudeService("ok")):
             self._consume(self.client.get(f"/analyzer/analyze/stream/?key={key}"))
-        self.assertEqual(before - credit_balance(self.user), analyzer_views.STREAM_COST.amount)
+        self.assertEqual(site_runs_today() - before, analyzer_views.STREAM_COST.amount)
 
 
-class StreamZeroCreditsTests(ZeroCreditsMixin, TestCase):
+class StreamSiteLimitReachedTests(SiteLimitReachedMixin, TestCase):
 
     def _setup_session(self):
         key = str(uuid.uuid4())
@@ -236,13 +234,13 @@ class StreamZeroCreditsTests(ZeroCreditsMixin, TestCase):
     def _consume(self, response):
         return b"".join(response.streaming_content).decode()
 
-    def test_zero_credits_returns_sse_error(self):
+    def test_limit_reached_returns_sse_error(self):
         key = self._setup_session()
         content = self._consume(self.client.get(f"/analyzer/analyze/stream/?key={key}"))
-        self.assertIn("credits-error", content)
+        self.assertIn("usage-limit-error", content)
         self.assertIn("event: done", content)
 
-    def test_zero_credits_does_not_call_claude(self):
+    def test_limit_reached_does_not_call_claude(self):
         key = self._setup_session()
         with patch("apps.analyzer.views.get_service") as mock_svc:
             self._consume(self.client.get(f"/analyzer/analyze/stream/?key={key}"))

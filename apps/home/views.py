@@ -8,10 +8,13 @@ from django.views.decorators.http import require_GET, require_POST
 
 from apps.shared.pdf import PdfExtractionError, extract_text_from_pdf
 from apps.shared import session as sess
+from apps.usage.limits import UsageCost
 from apps.writer.rendercv_builder import RenderCVBuildError, get_builder
 from apps.writer.writer_service import get_writer_service
 
 logger = logging.getLogger(__name__)
+
+PANEL_COST = UsageCost(amount=1, description='Resume panel — YAML preview')
 
 
 def landing(request):
@@ -87,6 +90,10 @@ def submit_resume(request):
     shared_store.set_resume(resume_text, filename)
 
     if source == "panel":
+        # The resume text above stays saved even if today's limit is reached.
+        if resp := PANEL_COST.guard(request, lambda message: _panel_error(request, message)):
+            return resp
+
         # Generate YAML and render HTML preview synchronously.
         lang = request.session.get("lang", "en")
         try:

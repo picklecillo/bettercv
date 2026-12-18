@@ -3,7 +3,9 @@ from unittest.mock import MagicMock, patch
 
 from django.test import TestCase
 
+import apps.home.views as home_views
 from apps.shared.pdf import PdfExtractionError
+from apps.usage.testing import SiteLimitReachedMixin, site_runs_today
 from apps.writer.rendercv_builder import RenderCVBuildError
 
 
@@ -248,3 +250,33 @@ class BuildResumePdfTests(TestCase):
         with patch("apps.home.views.get_builder", return_value=fake_builder):
             response = self.client.post("/resume/build/")
         self.assertEqual(response.status_code, 422)
+
+
+class PanelUsageLimitTests(TestCase):
+
+    def test_panel_submission_counts_one_run(self):
+        p_svc, p_bld = _mock_writer_and_builder()
+        with p_svc, p_bld:
+            self.client.post("/resume/", {"resume_text": "My resume.", "source": "panel"})
+        self.assertEqual(site_runs_today(), home_views.PANEL_COST.amount)
+
+
+class PanelSiteLimitReachedTests(SiteLimitReachedMixin, TestCase):
+
+    def test_shows_limit_message_in_panel(self):
+        p_svc, p_bld = _mock_writer_and_builder()
+        with p_svc, p_bld:
+            response = self.client.post("/resume/", {"resume_text": "My resume.", "source": "panel"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "today&#x27;s usage limit")
+
+    def test_does_not_call_writer_service(self):
+        with patch("apps.home.views.get_writer_service") as mock_svc:
+            self.client.post("/resume/", {"resume_text": "My resume.", "source": "panel"})
+        mock_svc.assert_not_called()
+
+    def test_resume_text_is_still_saved(self):
+        with patch("apps.home.views.get_writer_service"):
+            self.client.post("/resume/", {"resume_text": "My resume.", "source": "panel"})
+        self.assertEqual(self.client.session["shared_resume"]["resume_text"], "My resume.")
+
